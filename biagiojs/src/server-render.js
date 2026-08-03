@@ -68,7 +68,7 @@ export async function renderRequest(root, url, { loadModule, request = {}, userI
   const match = matchRoute(join(root, 'pages'), urlPath);
   if (!match) return null;
   const mod = match.file.endsWith('.biagio')
-    ? loadBiagioFile(join(root, 'pages', match.file))
+    ? await loadBiagioFile(join(root, 'pages', match.file))
     : await load(join(root, 'pages', match.file));
 
   const reports = loadReports(join(root, 'reports'));

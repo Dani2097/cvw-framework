@@ -86,6 +86,70 @@ my-site/
 
 The `.biagio` compiler is a quote-aware tokenizer: it handles `>` inside attribute values, nested `<template>`, top-level HTML comments (a commented-out `<component>` is ignored), and multiple `<style>` blocks. Inline `hydrate` scripts are emitted from their raw source (no `Function.prototype.toString` round-trip), and any `</script>` inside them is neutralized so it can't break out of the tag.
 
+### Dynamic templates (no HTML-in-JS)
+
+A `<template>` is compiled to a render function, so real pages stay declarative — **no `render: () => \`…\`` string building**. Data comes from a `<data>` block (a server module) and templates consume it with directives:
+
+```html
+<data>
+  import { collectionsWithImages } from '../lib/queries.js';
+  export const revalidate = 600;                 // ISR, like a .js page
+  export default async (ctx) => ({               // ctx = { params, locale, site, t, … }
+    cats: await collectionsWithImages(8),
+  });
+</data>
+
+<component id="cats" seo="0.7" conversion="0.7">
+  <template>
+    <div class="cats">
+      <a class="cat" :each="c in cats" :if="c.image" href="/collections/{c.handle}/">
+        <div class="name">{c.title}</div>
+      </a>
+    </div>
+  </template>
+</component>
+```
+
+- `{expr}` — interpolation, **auto-escaped** (XSS-safe). Any JS expression; the `<data>` result is the scope. A function returned in the data object is callable (e.g. `{money(p.price)}`).
+- `{@raw expr}` — unescaped output. Only for framework-trusted HTML.
+- `:if="cond"` — render the element only when truthy.
+- `:each="x in list"` / `:each="(x, i) in list"` — repeat the element; `:if` on the same element filters per item.
+- `{{t:key}}` — left intact for i18n (unchanged).
+- Literal braces in prose need the string escape: `{'{expr}'}`.
+
+**Partials** replace the string-returning helper functions (header/footer/card). A partial is a `.biagio` fragment (just markup, no `<page>`/`<component>`); include it with props, resolved relative to the file at compile time:
+
+```html
+<!-- partials/model-card.biagio -->
+<a class="card" href="/p/{handle}/"><span class="badge" :if="sale">Sale</span><b>{name}</b></a>
+```
+```html
+<!-- in a page template -->
+<div class="grid">
+  <span :each="p in items"><include src="../partials/model-card.biagio"
+    handle="{p.handle}" name="{p.name}" sale="{p.sale}" /></span>
+</div>
+```
+
+- Each attribute becomes a prop in the partial's scope. A whole-value `x="{expr}"` passes the **raw value** (objects/numbers ok, e.g. `item="{p}"` → `{item.title}`); mixed values pass a string; a bare attribute passes `true`.
+- The partial's output is trusted HTML (not re-escaped); values interpolated *inside* the partial are still escaped.
+- `:each`/`:if` apply to real elements, so wrap `<include>` in an element to repeat it. Nested includes work; cycles and missing files error at compile time.
+
+For images (or any computed-HTML leaf), keep the helper a function and call it via `{@raw}`: return it from `<data>` (e.g. `{ img }`) and write `{@raw img(p.image, { ratio: [4,3] })}`. This stays backend-agnostic — the framework doesn't hardcode an image pipeline.
+
+**`<head>` block** — arbitrary document `<head>` content (async fonts, publishable config, JSON-LD). It's a dynamic template (uses the `<data>` scope), emitted before the page `<style>`:
+
+```html
+<head>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/…" media="print" onload="this.media='all'">
+  <script type="application/ld+json">{@raw ld}</script>   <!-- ld from <data> -->
+</head>
+```
+
+This is how a `.biagio` page reproduces a `.js` page's `head: head()` and `page.jsonLd` — everything the `<head>` needs now lives in the file.
+
+The `<data>` block re-exports `revalidate`, `getStaticPaths`, and `prerender` to the page, so `.biagio` files support ISR and dynamic `[param]` routes just like `.page.js`. Static templates (no directives/interpolation) compile to byte-identical output — fully backward compatible.
+
 ---
 
 ## JS syntax (`.page.js` / `.page.ts`)

@@ -33,8 +33,31 @@
  * `>` dentro gli attributi, `<template>` annidati, commenti HTML a livello top,
  * più blocchi `<style>` e `</script>` nel corpo dei component.
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';
+import { dirname, join, basename, resolve as resolvePath } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { PerfNode, PerformanceGraph, normalizeBusinessWeights } from './core/graph.js';
+import { compileTemplate } from './core/template.js';
+
+/**
+ * Resolver per gli `<include>`: legge il partial relativo a `baseDir`, lo compila come
+ * template e ne ritorna la render-function. `seen` blocca gli include ciclici; `cache`
+ * evita di ricompilare lo stesso partial più volte nella stessa pagina.
+ */
+function makePartialResolver(baseDir, seen = new Set(), cache = new Map()) {
+  return function resolveInclude(src) {
+    const path = resolvePath(baseDir, src);
+    if (seen.has(path)) throw new Error(`[biagio compiler] <include> ciclico: ${src}`);
+    if (cache.has(path)) return cache.get(path);
+    let markup;
+    try { markup = readFileSync(path, 'utf8'); }
+    catch { throw new Error(`[biagio compiler] partial non trovato: ${src} (cercato in ${path})`); }
+    const nextSeen = new Set(seen).add(path);
+    const fn = compileTemplate(markup, { resolve: makePartialResolver(dirname(path), nextSeen, cache) });
+    cache.set(path, fn);
+    return fn;
+  };
+}
 
 /** Indice → numero riga (1-based) nel sorgente. */
 function lineAt(source, index) {
@@ -101,6 +124,8 @@ function extractHydrateScript(body) {
 function tokenize(source, filename) {
   let page = null;
   let css = '';
+  let dataSrc = '';
+  let headSrc = '';
   const components = [];
   let overlayAttr;
 
@@ -157,18 +182,48 @@ function tokenize(source, filename) {
       continue;
     }
 
+    // <data> … </data>: modulo loader lato server (import + export default async + revalidate…).
+    // Non è markup: la sorgente viene emessa così com'è ed eseguita da loadBiagioFile.
+    if (/^<data[\s>]/i.test(rest)) {
+      const openEnd = findTagEnd(source, lt + 5);
+      const close = source.toLowerCase().indexOf('</data>', openEnd);
+      if (openEnd < 0 || close < 0) errAt(source, lt, filename, 'tag <data> non chiuso');
+      dataSrc += source.slice(openEnd + 1, close);
+      i = close + '</data>'.length;
+      continue;
+    }
+
+    // <head> … </head>: contenuto arbitrario per il <head> del documento (font, config,
+    // <script type="application/ld+json">…). È un template dinamico: usa lo scope <data>.
+    if (/^<head[\s>]/i.test(rest)) {
+      const openEnd = findTagEnd(source, lt + 5);
+      const close = source.toLowerCase().indexOf('</head>', openEnd);
+      if (openEnd < 0 || close < 0) errAt(source, lt, filename, 'tag <head> non chiuso');
+      headSrc += source.slice(openEnd + 1, close);
+      i = close + '</head>'.length;
+      continue;
+    }
+
     i = lt + 1;
   }
 
-  return { page, css, components, overlayAttr };
+  return { page, css, components, overlayAttr, dataSrc, headSrc };
 }
 
 /** Compila il sorgente .biagio in una definizione di pagina { default } usabile dal CLI. */
 export function compileBiagio(source, filename = 'anonymous.biagio', { weights } = {}) {
-  const { page, css, components: rawComponents, overlayAttr } = tokenize(source, filename);
+  const { page, css, components: rawComponents, overlayAttr, dataSrc, headSrc } = tokenize(source, filename);
   if (!page) errAt(source, 0, filename, 'manca il tag <page ... />');
 
   const nodeWeights = weights ? normalizeBusinessWeights(weights) : undefined;
+  const resolveInclude = makePartialResolver(dirname(filename));  // <include> relativi alla pagina
+
+  // <head> opzionale: template dinamico (font, config, JSON-LD) reso con lo scope <data>.
+  let headFn = null;
+  if (headSrc.trim()) {
+    try { headFn = compileTemplate(headSrc, { resolve: resolveInclude }); }
+    catch (e) { throw new Error(`[biagio compiler] ${filename}: <head> non valido: ${e.message}`); }
+  }
 
   const components = [];
   for (const { attrs, body } of rawComponents) {
@@ -176,6 +231,12 @@ export function compileBiagio(source, filename = 'anonymous.biagio', { weights }
 
     const templateHtml = extractTemplate(body);
     if (templateHtml === null) throw new Error(`[biagio compiler] ${filename}: component "${attrs.id}" senza <template>`);
+
+    // Compila il markup in una render-function (scope) => string: `{expr}`, `:if`, `:each`.
+    // Statico ⇒ output byte-identico a `templateHtml.trim()`.
+    let templateFn;
+    try { templateFn = compileTemplate(templateHtml, { resolve: resolveInclude }); }
+    catch (e) { throw new Error(`[biagio compiler] ${filename}: <template> di "${attrs.id}" non valido: ${e.message}`); }
 
     const hydrateSource = extractHydrateScript(body);
     if (hydrateSource != null) {
@@ -196,7 +257,7 @@ export function compileBiagio(source, filename = 'anonymous.biagio', { weights }
         conversionWeight: num(attrs.conversion, 0),
         interactionProbability: num(attrs.interaction, 0),
         dependencies: attrs.deps ? attrs.deps.split(',').map(s => s.trim()) : [],
-        render: () => templateHtml.trim(),
+        render: templateFn,
         ...(hydrateSource != null ? { hydrateSource, hydrate: new Function('el', hydrateSource) } : {}),
         ...(attrs.client ? { clientModule: attrs.client } : {}),
         ...(attrs.props ? { clientProps: JSON.parse(attrs.props) } : {}),
@@ -209,17 +270,20 @@ export function compileBiagio(source, filename = 'anonymous.biagio', { weights }
   if (!components.length) throw new Error(`[biagio compiler] ${filename}: nessun <component>`);
 
   return {
+    dataSource: dataSrc.trim() || null,
     default: function (ctx = {}) {
       const tr = s => typeof s === 'string' && ctx.t ? s.replace(/\{\{t:([\w.-]+)\}\}/g, (_, k) => ctx.t(k)) : s;
       const g = new PerformanceGraph();
+      const scope = ctx.data || {};         // dati dal blocco <data> per le espressioni del template
       components.forEach(({ id, opts }, i) => {
         const render = opts.render;
-        g.add(new PerfNode(id, { ...opts, render: () => tr(render()) }));
+        g.add(new PerfNode(id, { ...opts, render: () => tr(render(scope)) }));
         g.get(id).domOrder = i;             // ordine visivo = ordine nel file
       });
+      const headHtml = (headFn ? tr(headFn(scope)) : '') + (css ? `<style>${css}</style>` : '');
       return {
         graph: g,
-        head: css ? `<style>${css}</style>` : '',
+        head: headHtml,
         page: { ...page, title: tr(page.title), description: tr(page.description) },
         ...(overlayAttr !== undefined ? { overlay: overlayAttr } : {}),
       };
@@ -227,9 +291,41 @@ export function compileBiagio(source, filename = 'anonymous.biagio', { weights }
   };
 }
 
-/** Carica e compila un file .biagio dal disco. */
-export function loadBiagioFile(path) {
-  return compileBiagio(readFileSync(path, 'utf8'), path);
+let __dataSeq = 0;
+
+/**
+ * Esegue il blocco `<data>` come modulo ESM: lo scrive in un file temporaneo affiancato
+ * alla pagina (così gli import relativi risolvono come in una `.js` sorella), lo importa,
+ * poi lo rimuove. Ritorna il namespace del modulo (default loader, revalidate, …).
+ */
+async function importDataModule(pagePath, src) {
+  const tmp = join(dirname(pagePath), `.${basename(pagePath)}.__data.${process.pid}.${__dataSeq++}.mjs`);
+  writeFileSync(tmp, src);
+  try {
+    return await import(pathToFileURL(tmp).href + '?t=' + Date.now());
+  } finally {
+    try { unlinkSync(tmp); } catch { /* best-effort cleanup */ }
+  }
+}
+
+/**
+ * Carica e compila un file .biagio dal disco. Async: se c'è un blocco `<data>`,
+ * ne esegue il loader per ogni render e ne rilancia `revalidate`/`getStaticPaths`/`prerender`.
+ */
+export async function loadBiagioFile(path) {
+  const compiled = compileBiagio(readFileSync(path, 'utf8'), path);
+  if (!compiled.dataSource) return { default: compiled.default };
+
+  const dataMod = await importDataModule(path, compiled.dataSource);
+  return {
+    default: async (ctx = {}) => {
+      const data = typeof dataMod.default === 'function' ? await dataMod.default(ctx) : {};
+      return compiled.default({ ...ctx, data });
+    },
+    ...(typeof dataMod.revalidate === 'number' ? { revalidate: dataMod.revalidate } : {}),
+    ...(typeof dataMod.getStaticPaths === 'function' ? { getStaticPaths: dataMod.getStaticPaths } : {}),
+    ...(dataMod.prerender !== undefined ? { prerender: dataMod.prerender } : {}),
+  };
 }
 
 /** @deprecated Usa compileBiagio */

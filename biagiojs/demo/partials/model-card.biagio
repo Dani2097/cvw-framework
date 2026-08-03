@@ -1,0 +1,5 @@
+<a class="card" href="#{handle}">
+  <span class="badge" :if="sale">In saldo</span>
+  <div class="name">{name}</div>
+  <div class="price">{price} &euro;</div>
+</a>

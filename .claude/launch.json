@@ -8,6 +8,20 @@
       "port": 3000
     },
     {
+      "name": "biagio-forge",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "--prefix", "biagio-forge"],
+      "port": 4321,
+      "autoPort": true
+    },
+    {
+      "name": "tapes-shop",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "--prefix", "tapes-shop"],
+      "port": 4321,
+      "autoPort": true
+    },
+    {
       "name": "biagiojs-demo",
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "dev", "--prefix", "biagiojs"],

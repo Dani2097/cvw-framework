@@ -1,0 +1,53 @@
+<page title="Catalogo — VELOCE"
+      description="Modelli VELOCE resi da un blocco <data>: HTML dinamico, zero stringhe JS."
+      sitemapPriority="0.8" />
+
+<data>
+  export const revalidate = 600;
+  export default async () => ({
+    hero: 'La collezione, senza template literal',
+    models: [
+      { handle: 'aerofoam-x1', name: 'AeroFoam X-1', price: 189, sale: true },
+      { handle: 'aerofoam-lite', name: 'AeroFoam Lite', price: 149, sale: false },
+      { handle: 'trail-pro', name: 'Trail Pro', price: 219, sale: true },
+    ],
+  });
+</data>
+
+<component id="intro" seo="1" conversion="0.4">
+  <template>
+    <section>
+      <span class="eyebrow">Catalogo</span>
+      <h1>{hero}</h1>
+      <p class="intro">Questa pagina non contiene una sola stringa HTML in JS: i dati arrivano dal blocco
+      <code>&lt;data&gt;</code> e il markup li cicla con <code>:each</code>, li filtra con <code>:if</code>,
+      li interpola con <code>{'{expr}'}</code> — tutto auto-escaped.</p>
+    </section>
+  </template>
+</component>
+
+<component id="grid" seo="0.8" conversion="0.9">
+  <template>
+    <section>
+      <div class="grid">
+        <span :each="m in models"><include src="../partials/model-card.biagio"
+          handle="{m.handle}" name="{m.name}" price="{m.price}" sale="{m.sale}" /></span>
+      </div>
+    </section>
+  </template>
+</component>
+
+<style>
+  :root{--ink:#14141f;--paper:#faf8f4;--accent:#ff4d5a;--muted:#8a8a96;--line:#ececec}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:'Segoe UI',system-ui,sans-serif;color:var(--ink);background:var(--paper)}
+  section{padding:48px 24px;max-width:1080px;margin:0 auto;width:100%}
+  .eyebrow{color:var(--accent);font-weight:700;letter-spacing:.2em;font-size:12px;text-transform:uppercase}
+  h1{font-size:clamp(28px,4.5vw,44px)}
+  .intro{max-width:640px;line-height:1.6;color:#3a3a48}
+  .grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}
+  .card{position:relative;border:1px solid var(--line);border-radius:14px;padding:20px;text-decoration:none;color:inherit;background:#fff}
+  .badge{position:absolute;top:12px;right:12px;background:var(--accent);color:#fff;font-size:11px;font-weight:700;padding:4px 8px;border-radius:999px}
+  .name{font-weight:700;font-size:18px;margin-bottom:6px}
+  .price{color:var(--muted)}
+</style>

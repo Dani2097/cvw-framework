@@ -6,6 +6,21 @@ Format based on [Keep a Changelog](https://keepachangelog.com/). Versioning [Sem
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **Dynamic `.biagio` templates** — `<template>` now compiles to a render function, so real (data-driven) pages stay declarative instead of dropping to `.page.js` with inline HTML strings:
+  - `{expr}` interpolation (auto-escaped, XSS-safe), `{@raw expr}` escape hatch
+  - `:if="cond"` and `:each="x in list"` / `(x, i) in list` directives (`:if` + `:each` on the same element filters per item)
+  - `<include src="./partial.biagio" prop="{expr}" />` — reusable `.biagio` partials with prop passing (whole-value `{expr}` passes the raw value; nested includes; cycle and missing-file detection), replacing string-returning helper functions
+  - `<head>` block — arbitrary, data-driven `<head>` content (async fonts, publishable config, JSON-LD via `<script type="application/ld+json">`), emitted before the page `<style>`; lets a `.biagio` page reproduce a `.js` page's `head()` + `page.jsonLd`
+  - `<data>` block: a server module (imports + `export default async (ctx) => data`) whose result is the template scope; re-exports `revalidate`, `getStaticPaths`, `prerender` so `.biagio` pages get ISR and `[param]` routes like `.page.js`
+  - `{{t:key}}` i18n left intact; static templates compile byte-identically (backward compatible)
+  - New module `src/core/template.js` (+ `test/template.test.js`); `loadBiagioFile` is now async
+
+---
+
 ## [0.10.9] — 2026-07-15
 
 ### Added

@@ -235,7 +235,7 @@ export async function build(projectDir, {
     let mod;
     try {
       mod = file.endsWith('.biagio')
-        ? loadBiagioFile(join(pagesDir, file))
+        ? await loadBiagioFile(join(pagesDir, file))
         : file.endsWith('.ts')
           ? await viteServer.ssrLoadModule(join(pagesDir, file))
           : await import(pathToFileURL(join(pagesDir, file)).href + '?t=' + Date.now());
